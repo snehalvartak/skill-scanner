@@ -40,6 +40,35 @@ make test
 All benchmark results are automatically tagged with the current git commit hash
 and stored in `.local_benchmark/checkpoints/`.
 
+## LeaderboardCoup regression benchmark
+
+Run from the repository root with the locked scanner dependencies installed.
+
+```bash
+uv run --frozen python -m evals.runners.leaderboardcoup --output evals/results/leaderboardcoup.json
+```
+
+The [synthetic cases](datasets/leaderboardcoup.py) model selected behaviors from
+[JFrog’s campaign analysis](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/).
+The runner writes temporary skills and scans them as text. It never runs JavaScript.
+The compressed inputs are invalid and the file-writing functions are never called.
+
+Each preset scans six positives and eight controls. The JSON reports two views.
+
+- **Target recall** counts the expected rule at MEDIUM or higher. **Control FPR**
+  counts any finding at that threshold. A generic execution alert cannot earn
+  credit for tracing decoded data to execution.
+- **Unsafe recall and FPR** use the scanner’s HIGH-or-higher verdict on the
+  same cases. A MEDIUM self-write finding can warrant review while leaving
+  the skill below that threshold.
+
+These fractions describe a small regression suite. Keep them separate from
+held-out corpus estimates. The [PR test](../tests/test_leaderboardcoup.py)
+records known misses by name and requires clean controls. When a detector
+improves, update the affected preset expectations with the detector change.
+Analyzer errors fail the run. The release workflow attaches `leaderboardcoup.json`
+to the draft GitHub release for the selected tag.
+
 ## Eval-Skills Benchmark
 
 Tests scanner accuracy against a curated set of skills with known ground truth.

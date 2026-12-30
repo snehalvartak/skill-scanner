@@ -444,3 +444,14 @@ def test_homebrew_pull_request_gets_the_required_unit_tests() -> None:
     assert 'gh workflow run python-tests.yml --ref "$branch"' in run
     tests = yaml.safe_load(_workflow("python-tests.yml"))
     assert "workflow_dispatch" in tests.get("on", tests.get(True))
+
+
+def test_leaderboardcoup_regressions_and_release_report() -> None:
+    assert "tests/test_leaderboardcoup.py" in _workflow("detection-pr-gates.yml")
+    steps = yaml.safe_load(_workflow("release.yml"))["jobs"]["pypi-publish"]["steps"]
+    asset = "release-assets/leaderboardcoup.json"
+    generate = next(
+        i for i, step in enumerate(steps) if f"-m evals.runners.leaderboardcoup --output {asset}" in step.get("run", "")
+    )
+    attach = next(i for i, step in enumerate(steps) if asset in step.get("with", {}).get("files", "").splitlines())
+    assert generate < attach

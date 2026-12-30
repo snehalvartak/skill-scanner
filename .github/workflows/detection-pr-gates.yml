@@ -83,6 +83,7 @@ jobs:
             tests/test_eval_finding_matching.py
             tests/test_eval_expectation_schema.py
             tests/test_benchmark_runner_identity.py
+            tests/test_leaderboardcoup.py
             tests/test_independent_ollama_labeler.py
             tests/test_public_dataset_inputs.py
             tests/test_public_dataset_benchmark.py

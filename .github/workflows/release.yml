@@ -248,6 +248,9 @@ jobs:
             --no-emit-project \
             --output-file release-assets/requirements.txt
 
+      - name: Measure LeaderboardCoup fixture coverage for the release revision
+        run: uv run --frozen --no-dev python -m evals.runners.leaderboardcoup --output release-assets/leaderboardcoup.json
+
       # SBOM is generated from the frozen export above so all release artifacts
       # describe one locked tree. The project version is dynamic (VCS-derived),
       # so it is stamped from the workflow input.
@@ -326,13 +329,14 @@ jobs:
             } >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Attach requirements.txt and SBOM to draft GitHub release
+      - name: Attach dependency and detection reports to draft GitHub release
         if: steps.release-state.outputs.published != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.version }}
           files: |
             release-assets/requirements.txt
+            release-assets/leaderboardcoup.json
             release-assets/sbom.cdx.json
             release-assets/cel-go-dependencies.json
             release-assets/cel-go-helpers.json
