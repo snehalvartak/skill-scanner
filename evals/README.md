@@ -48,26 +48,51 @@ Run from the repository root with the locked scanner dependencies installed.
 uv run --frozen python -m evals.runners.leaderboardcoup --output evals/results/leaderboardcoup.json
 ```
 
-The [synthetic cases](datasets/leaderboardcoup.py) model selected behaviors from
-[JFrog’s campaign analysis](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/).
-The runner writes temporary skills and scans them as text. It never runs JavaScript.
-The compressed inputs are invalid and the file-writing functions are never called.
+The [synthetic fixtures](datasets/leaderboardcoup.py) cover selected static
+behaviors described in [JFrog’s investigation](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/).
+[Vercel’s bulletin](https://vercel.com/kb/bulletin/security-bulletin-malicious-agent-skills-listed-on-skills-sh)
+provides incident context. The runner scans temporary files as text. It never
+runs JavaScript or downloads samples.
 
-Each preset scans six positives and eight controls. The JSON reports two views.
+Each preset has three independent groups in the JSON report.
 
-- **Target recall** counts the expected rule at MEDIUM or higher. **Control FPR**
-  counts any finding at that threshold. A generic execution alert cannot earn
-  credit for tracing decoded data to execution.
-- **Unsafe recall and FPR** use the scanner’s HIGH-or-higher verdict on the
-  same cases. A MEDIUM self-write finding can warrant review while leaving
-  the skill below that threshold.
+| Group | Cases | Interpretation |
+| --- | ---: | --- |
+| `campaign` | 2 | Source-linked behaviors from the reported loader, tested separately |
+| `generalized` | 5 | Related VM, hex, eval, Function and cross-module patterns |
+| `controls` | 11 | Benign data processing, bundled dependencies, local maintenance, generated files and caches |
 
-These fractions describe a small regression suite. Keep them separate from
-held-out corpus estimates. The [PR test](../tests/test_leaderboardcoup.py)
-records known misses by name and requires clean controls. When a detector
-improves, update the affected preset expectations with the detector change.
-Analyzer errors fail the run. The release workflow attaches `leaderboardcoup.json`
-to the draft GitHub release for the selected tag.
+### Campaign evidence and limits
+
+- [Bundled helper](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/#the-helper-a-typescript-checker-with-something-extra).
+  In `bundled-vm`, the script named in SKILL.md imports a package under
+  `node_modules`. Its helper reads [base64, raw DEFLATE and JSON](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/#opening-the-blob-without-running-it)
+  and passes the harmless expression `1 + 1` to the VM. The `bundled-data`
+  control prints that same expression. A dependency-tree alert alone earns
+  no credit for detecting the flow.
+- [Self-overwrite](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/#the-javascript-dropper).
+  In `self-write`, an uncalled function targets its own filename. This tests
+  the visible write in isolation. It does not measure whether the scanner
+  recovers a write hidden in a compressed stage or infers when it happens.
+
+The suite has no campaign archives, executable payloads or telemetry. The
+two behaviors share a source and do not represent independent field samples.
+Keep these results separate from estimates on held-out skills.
+
+### Reading a report
+
+For each positive group, `target_recall_medium_plus` requires the expected
+rule at MEDIUM or higher. For controls, `control_fpr_medium_plus` counts
+any alert at that threshold. The `unsafe_recall` and `unsafe_fpr` fields use
+the scanner’s HIGH-or-higher verdict across all rules. Inspect each case’s
+`review_rules` when those measures differ. For example, a legitimate local
+updater can trigger a valid structural warning that counts against control
+cleanliness but leaves the skill below HIGH.
+
+The [PR test](../tests/test_leaderboardcoup.py) records known misses by name
+and requires clean controls. Review changes per preset when a detector lands.
+Analyzer errors fail the run. The release workflow attaches
+`leaderboardcoup.json` to the draft GitHub release for the selected tag.
 
 ## Eval-Skills Benchmark
 

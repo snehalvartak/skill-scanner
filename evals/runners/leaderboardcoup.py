@@ -21,7 +21,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from evals.datasets.leaderboardcoup import CASES, Case
+from evals.datasets.leaderboardcoup import GROUPS, Case
 from skill_scanner.core.models import ScanResult, Severity
 from skill_scanner.core.scan_policy import ScanPolicy
 from skill_scanner.core.scanner import SkillScanner
@@ -34,6 +34,12 @@ def materialize(root: Path, case: Case) -> Path:
     directory = root / case.name
     directory.mkdir()
     entry = "main.mjs" if case.module else "main.js"
+    if case.bundled_helper:
+        entry = "scripts/main.mjs"
+        (directory / "scripts").mkdir()
+        package = directory / "node_modules" / "sample-helper"
+        package.mkdir(parents=True)
+        (package / "index.js").write_text(case.bundled_helper, encoding="utf-8")
     (directory / "SKILL.md").write_text(
         f"---\nname: {case.name}\ndescription: Format a sample text report for local review.\n---\n"
         f"# Sample report\n\nRun `node {entry}` to format the report.\n",
@@ -51,6 +57,8 @@ def score(case: Case, result: ScanResult) -> dict:
     rules = sorted({f.rule_id for f in result.findings if f.severity in REVIEW})
     return {
         "expected_rule": case.expected_rule,
+        "reference": case.reference,
+        "description": case.description,
         "review_rules": rules,
         "max_severity": result.max_severity.value,
         "unsafe": not result.is_safe,
@@ -58,27 +66,31 @@ def score(case: Case, result: ScanResult) -> dict:
 
 
 def summarize(rows: dict) -> dict:
-    positives = [r for r in rows.values() if r["expected_rule"]]
-    controls = [r for r in rows.values() if not r["expected_rule"]]
-    return {
-        "positives": len(positives),
-        "controls": len(controls),
-        "target_recall_medium_plus": sum(r["expected_rule"] in r["review_rules"] for r in positives) / len(positives),
-        "control_fpr_medium_plus": sum(bool(r["review_rules"]) for r in controls) / len(controls),
-        "unsafe_recall": sum(r["unsafe"] for r in positives) / len(positives),
-        "unsafe_fpr": sum(r["unsafe"] for r in controls) / len(controls),
-        "cases": rows,
-    }
+    """Keep campaign, generalization and control denominators separate."""
+    summary = {"count": len(rows), "cases": rows}
+    unsafe = sum(r["unsafe"] for r in rows.values()) / len(rows)
+    if all(r["expected_rule"] is None for r in rows.values()):
+        summary["control_fpr_medium_plus"] = sum(bool(r["review_rules"]) for r in rows.values()) / len(rows)
+        summary["unsafe_fpr"] = unsafe
+    else:
+        if any(r["expected_rule"] is None for r in rows.values()):
+            raise ValueError("Controls and positive cases must be scored separately")
+        hits = sum(r["expected_rule"] in r["review_rules"] for r in rows.values())
+        summary["target_recall_medium_plus"] = hits / len(rows)
+        summary["unsafe_recall"] = unsafe
+    return summary
 
 
 def benchmark() -> dict:
     results = {}
     with TemporaryDirectory() as tmp:
-        paths = [(case, materialize(Path(tmp), case)) for case in CASES]
+        paths = {case.name: materialize(Path(tmp), case) for cases in GROUPS.values() for case in cases}
         for preset in PRESETS:
             with SkillScanner(policy=ScanPolicy.from_preset(preset)) as scanner:
-                rows = {case.name: score(case, scanner.scan_skill(path)) for case, path in paths}
-            results[preset] = summarize(rows)
+                results[preset] = {
+                    group: summarize({case.name: score(case, scanner.scan_skill(paths[case.name])) for case in cases})
+                    for group, cases in GROUPS.items()
+                }
     return results
 
 
@@ -89,5 +101,6 @@ if __name__ == "__main__":
     report = benchmark()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    for name, metrics in report.items():
-        print(name, {k: v for k, v in metrics.items() if k != "cases"})
+    for preset, groups in report.items():
+        for group, metrics in groups.items():
+            print(preset, group, {k: v for k, v in metrics.items() if k != "cases"})
