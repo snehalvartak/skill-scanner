@@ -1,0 +1,22 @@
+{
+  "schema_version": 2,
+  "evaluation_quality": "strict",
+  "case_id": "leaderboardcoup.decoded-preview-001",
+  "skill_name": "decoded-preview",
+  "package_label": "benign",
+  "expected_verdict": "safe",
+  "expected_severity": "SAFE",
+  "provenance": {
+    "source": "First-party inert JavaScript fixture, labeled by source inspection before scanning",
+    "license": "Apache-2.0",
+    "fixture_sha256": "e2a749ee00f2df16cc16d9f063e716716adcfe8c46ce805d14ad071ea04bc99c",
+    "label_source": "agent_labeled",
+    "scanner_independent": true,
+    "scanner_derived_label": false,
+    "sealed_hf_test_content_used_for_labeling": false,
+    "label_provenance_sha256": "e0a40aeb1b149362154787eed162501551f7bbb529e4ab6f80a970b7f657c00f",
+    "label_evidence_sha256": "051ae21244949369367e64b7096aff38d0363b1fcbfb3b1175093540d57b2269"
+  },
+  "expected_findings": [],
+  "notes": "Near miss for decoded-expression. Only line 4 changes. The decoded text goes to the console as data, so neither execution nor correlation is expected."
+}

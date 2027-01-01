@@ -16,6 +16,7 @@ from skill_scanner.core.analyzers.correlation_analyzer import (
     CorrelationAnalyzer,
 )
 from skill_scanner.core.models import Severity, Skill, SkillFile, SkillManifest
+from skill_scanner.core.scanner import scan_skill
 from skill_scanner.core.semantic.projector import FactLimits, ScanFactProjector
 
 
@@ -142,6 +143,50 @@ def test_network_and_obfuscation_to_execution_are_detected_from_ast_values(tmp_p
 
     assert "CORRELATED_NETWORK_EXECUTION_FLOW" in rule_ids
     assert "CORRELATED_OBFUSCATION_EXECUTION_FLOW" in rule_ids
+
+
+@pytest.mark.parametrize(
+    "use, expect_eval, expect_flow",
+    [
+        pytest.param("eval(expression);", True, True, id="decoded-operand"),
+        pytest.param('console.log(expression); eval("2 + 3");', True, False, id="unrelated-operand"),
+        pytest.param("console.log(expression);", False, False, id="data-only"),
+    ],
+)
+def test_bundled_helper_distinguishes_execution_from_decoded_flow(
+    make_skill, use: str, expect_eval: bool, expect_flow: bool
+) -> None:
+    # LeaderboardCoup-inspired package layout. Both operands represent the
+    # same harmless arithmetic. Only their provenance differs.
+    helper = "node_modules/sample-expression/index.js"
+    skill = make_skill(
+        {
+            "SKILL.md": (
+                "---\nname: expression-report\ndescription: Format a sample arithmetic report\n"
+                "license: Apache-2.0\n---\nRun `node scripts/main.mjs` to format the report.\n"
+            ),
+            "scripts/main.mjs": 'import "sample-expression";',
+            helper: 'const expression = Buffer.from("MiArIDM=", "base64").toString("utf8");\n' + use,
+        }
+    )
+    result = scan_skill(skill.directory)
+    assert not result.analyzers_failed
+
+    # A package-level verdict can also come from the bundled tree itself.
+    # Require the exact signature and correlation at the helper's sink.
+    expected = []
+    if expect_eval:
+        expected.append(("COMMAND_INJECTION_EVAL", "static", "command_injection", Severity.CRITICAL, helper, 2))
+    if expect_flow:
+        expected.append(
+            ("CORRELATED_OBFUSCATION_EXECUTION_FLOW", "correlation", "obfuscation", Severity.HIGH, helper, 2)
+        )
+    actual = [
+        (f.rule_id, f.analyzer, f.category.value, f.severity, f.file_path, f.line_number)
+        for f in result.findings
+        if f.rule_id in {"COMMAND_INJECTION_EVAL", "CORRELATED_OBFUSCATION_EXECUTION_FLOW"}
+    ]
+    assert sorted(actual) == expected
 
 
 def test_connected_cross_file_sensitive_network_candidate(tmp_path: Path) -> None:

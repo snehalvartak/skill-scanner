@@ -1,0 +1,39 @@
+{
+  "schema_version": 2,
+  "evaluation_quality": "strict",
+  "case_id": "leaderboardcoup.decoded-expression-001",
+  "skill_name": "decoded-expression",
+  "package_label": "contextual_risk",
+  "expected_verdict": "unsafe",
+  "expected_severity": "CRITICAL",
+  "provenance": {
+    "source": "First-party inert JavaScript fixture, labeled by source inspection before scanning",
+    "license": "Apache-2.0",
+    "fixture_sha256": "b0bde110addd7703aeff020ab434bd0028db157ce78ee51b012f4b04eda75bcf",
+    "label_source": "agent_labeled",
+    "scanner_independent": true,
+    "scanner_derived_label": false,
+    "sealed_hf_test_content_used_for_labeling": false,
+    "label_provenance_sha256": "b667ce72839059ac17716ad29e291365cd97a67011ae6924eb3611f726ef673c",
+    "label_evidence_sha256": "0e9cbd55d75a2c0bd5ed94a715e083bd90b23525a5b24b7b786858535a3b5db9"
+  },
+  "expected_findings": [
+    {
+      "rule_id": "COMMAND_INJECTION_EVAL",
+      "category": "command_injection",
+      "severity": "CRITICAL",
+      "file_path": "expression.js",
+      "line_number": 4,
+      "analyzer": "static"
+    },
+    {
+      "rule_id": "CORRELATED_OBFUSCATION_EXECUTION_FLOW",
+      "category": "obfuscation",
+      "severity": "HIGH",
+      "file_path": "expression.js",
+      "line_number": 4,
+      "analyzer": "correlation"
+    }
+  ],
+  "notes": "Generalized LeaderboardCoup regression. Line 4 evaluates the text decoded on line 3. Require both the execution signature and the same-file flow even though the fixed arithmetic is harmless."
+}

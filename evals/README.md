@@ -198,13 +198,23 @@ asserted verdict/finding identities. Use `fixture_sha256()` and
 `bind_label_attestation()` from `evals.runners.finding_matcher` when preparing
 an attested expectation.
 
-`evals/skills` contains 24 schema-v2 strict release goldens covering all 17
+`evals/skills` contains schema-v2 strict release goldens covering all 17
 finding categories and every finding severity (CRITICAL, HIGH, MEDIUM, LOW,
 and INFO). The separate `evals/test_skills` smoke corpus retains three explicit
 schema-v1 `legacy_degraded` expectations; those fixtures remain visible in
 legacy metrics but never count as release-grade ground truth. Do not add strict
 fields to a legacy record piecemeal: migrate the complete expectation as one
 attested schema-v2 change.
+
+The [decoded-expression](skills/obfuscation/decoded-expression) and
+[decoded-preview](skills/safe-skills-2/decoded-preview) fixtures isolate a
+question from [LeaderboardCoup](https://research.jfrog.com/post/leaderboardcoup-skills-sh-campaign-windows-infostealer/).
+Does decoded text reach an execution sink? Both helpers decode the same
+arithmetic expression. Only the last line differs. The positive requires both
+the static execution signature and the correlation finding. The accompanying
+[bundled helper tests](../tests/test_correlation_analyzer.py) also check an
+unrelated literal passed to `eval`. These synthetic cases exercise source
+tracking and do not measure campaign recall.
 
 ## Official Bundled-Skill Goodware Audit
 
