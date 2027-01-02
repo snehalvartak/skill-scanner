@@ -267,14 +267,16 @@ jobs:
 
       # SBOM is generated from the frozen export above so all release artifacts
       # describe one locked tree. The project version is dynamic (VCS-derived),
-      # so it is stamped from the workflow input.
+      # so it is stamped from the workflow input. Pin Python 3.12 so uv does not
+      # pick CPython 3.15 installed for the sdist smoke step above (lxml has no
+      # 3.15 wheel yet).
       - name: Generate CycloneDX SBOM
         env:
           VERSION: ${{ inputs.version }}
         run: |
-          uv sync --frozen --only-group sbom
+          uv sync --frozen --python 3.12 --only-group sbom
           # --output-reproducible omits the serialNumber required by actions/attest.
-          uv run --no-sync cyclonedx-py requirements \
+          uv run --no-sync --python 3.12 cyclonedx-py requirements \
             release-assets/requirements.txt \
             --output-file release-assets/sbom.cdx.json \
             2>"$RUNNER_TEMP/cyclonedx-stderr.txt"
@@ -282,7 +284,7 @@ jobs:
             cat "$RUNNER_TEMP/cyclonedx-stderr.txt"
             exit 1
           fi
-          uv run --no-sync python scripts/export_cel_supply_chain.py \
+          uv run --no-sync --python 3.12 python scripts/export_cel_supply_chain.py \
             --wheel-dir dist \
             --sbom release-assets/sbom.cdx.json \
             --dependency-lock release-assets/cel-go-dependencies.json \
