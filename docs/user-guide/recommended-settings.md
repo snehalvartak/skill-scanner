@@ -7,7 +7,8 @@ This guide now lives on the website, so there is one copy to keep current:
 
 It picks a setup by goal, with measured recall, false-positive rate and F1 for each preset, and
 copy-paste configs for the CLI, pre-commit, GitHub Actions, Python and the REST API. Every
-recommended setup runs the LLM judge: rules alone catch only about 8% of held-out malicious skills.
+recommended setup runs the LLM judge: rules alone catch under 9% of held-out malicious skills (8.5% at
+HIGH+ / 8.7% at MEDIUM+ in 2.4.0).
 In short:
 
 - **Highest F1:** `--use-llm --policy balanced`. Block at HIGH and review everything at MEDIUM+.

@@ -43,11 +43,14 @@ Skill Scanner is a detection tool. It identifies known and probable risk pattern
 
 ### Measured results
 
-On held-out skills (MaliciousSkillBench's frozen test split, 839 malicious and 545 harmless):
+In **2.4.0** (Linux, offline deterministic core scanner, `cel-go` v0.32.0):
 
-- **Rules alone** catch 7.7% of malicious skills at HIGH, at a 4.0% false-positive rate.
-- **With the LLM judge** (Gemma 4 26B, `balanced`), 66.7% reach review at MEDIUM+ (15.4% FPR), and
-  33.7% are blocked at HIGH (6.4% FPR).
+- **Held-out skills** (MaliciousSkillBench's frozen `source_disjoint` test split, 839 malicious and 545 harmless):
+  - **Rules alone** (`balanced`) catch **8.5%** at HIGH+ (**4.4%** FPR, F1 **15.2%**) and **8.7%** at MEDIUM+ (**4.6%** FPR, F1 **15.6%**), up from 7.7% / 8.0% in 2.3.4.
+  - **With the LLM judge** (Gemma 4 26B, `balanced`, measured in 2.2.0), **66.7%** reach review at MEDIUM+ (15.4% FPR), and **33.7%** are blocked at HIGH (6.4% FPR).
+- **MCP tool poisoning** (25 matched benign/poisoned pairs): rules alone rose from **40.0% to 100.0% recall** (100.0% precision, **0.0%** FPR, **100.0%** F1).
+- **MaliciousSkillBench development split** (6,594 skills, `balanced`): rules alone rose from **31.9% to 50.9% recall** (**48.3% → 67.3%** F1, **99.3%** precision, 1.42% FPR; most of the dev gain comes from templated helper-execution and concealed-dropper patterns, while the frozen `source_disjoint` split still requires the LLM judge).
+- **Speed & efficiency** (`2.3.4 → 2.4.0`): **1.9× faster** cold startup (`3.95 s → 2.04 s`), **46.8× faster** warm `SkillScanner()` init (`1,129 ms → 24 ms`), **7.2× faster** warm REST API `/scan` (`1,248 ms → 173 ms`), and **1.2×–1.9× higher** corpus scan throughput (`57.0%` of `.md` files bypass Magika inference via the verified plain-Markdown fast-path).
 
 Every figure, with its corpus and method, is in [Measured Results](docs/reference/measured-results.md)
 and on the [evaluation Space](https://huggingface.co/spaces/Vineethsain/skill-scanner-vs-skillspector).
@@ -140,7 +143,7 @@ pip install cisco-ai-skill-scanner[all]
 
 ### Recommended settings
 
-Every recommended setup runs the LLM judge (`--use-llm`): rules alone catch only about 8% of
+Every recommended setup runs the LLM judge (`--use-llm`): rules alone catch under 9% of
 held-out malicious skills.
 
 | Goal | Command | Held-out recall / FPR / F1 |

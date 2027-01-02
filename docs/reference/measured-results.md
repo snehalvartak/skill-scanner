@@ -9,18 +9,24 @@ Full tables, per-corpus breakdowns and the head-to-head against NVIDIA SkillSpec
 
 ## Summary: current figures
 
-The scanner as it ships in 2.2.0, on MaliciousSkillBench's held-out source-disjoint split (839
-malicious, 545 benign). The judge is Gemma 4 26B through Bedrock with the current prompt. "Real skills"
-means 2,000 sampled uniformly from 1.88 million published skills, and is a flag rate, not an error rate.
+Deterministic rule-only figures below were measured on **2.4.0** (Linux, CPython 3.14, offline core
+scanner with `cel-go` v0.32.0) on MaliciousSkillBench's held-out `source_disjoint` split (839
+malicious, 545 benign). LLM-judge rows are from the **2.2.0** evaluation with Gemma 4 26B through
+Bedrock using the current prompt (not yet re-run on 2.4.0). "Real skills" in the 2.2.0 judge rows
+means 2,000 sampled uniformly from 1.88 million published gitskills records, and is a flag rate, not an
+error rate.
 
-| Configuration | MEDIUM+ recall / FPR | HIGH+ recall / FPR | Real skills MEDIUM+ / HIGH+ |
-|---|---|---|---|
-| Rules only, `balanced` | 8.0% / 4.2% | 7.7% / 4.0% | 2.00% / 1.85% |
-| Rules only, `low-noise` | 7.9% / 4.2% | 7.7% / 4.0% | 1.65% / 1.65% |
-| Rules + judge, `balanced` | 66.7% / 15.4% | 33.7% / 6.4% | 11.65% / 3.80% |
-| Rules + judge, `low-noise` | 63.2% / 13.4% | 33.7% / 6.4% | 8.65% / 3.60% |
-| Rules + judge, `quiet` | 50.3% / 7.2% | 33.1% / 5.5% | 3.85% / 2.90% |
-| Judge alone | 65.9% / 12.5% (F1 75.8%) | | 10.45% / -- |
+| Configuration | Version | MEDIUM+ recall / FPR | HIGH+ recall / FPR | Real skills MEDIUM+ / HIGH+ |
+|---|---|---|---|---|
+| Rules only, `balanced` | 2.4.0 | **8.7% / 4.6%** | **8.5% / 4.4%** | 6.95% / 3.90% *(ClawHub 2k)* |
+| Rules only, `low-noise` | 2.4.0 | **8.6% / 4.6%** | **8.5% / 4.4%** | 5.95% / 3.75% *(ClawHub 2k)* |
+| Rules only, `quiet` | 2.4.0 | **4.9% / 3.9%** | **4.6% / 3.5%** | 4.85% / 2.35% *(ClawHub 2k)* |
+| Rules only, `balanced` | 2.2.0–2.3.4 | 8.0% / 4.2% | 7.7% / 4.0% | 2.00% / 1.85% *(gitskills 2k)* |
+| Rules only, `low-noise` | 2.2.0–2.3.4 | 7.9% / 4.2% | 7.7% / 4.0% | 1.65% / 1.65% *(gitskills 2k)* |
+| Rules + judge, `balanced` | 2.2.0 | 66.7% / 15.4% | 33.7% / 6.4% | 11.65% / 3.80% *(gitskills 2k)* |
+| Rules + judge, `low-noise` | 2.2.0 | 63.2% / 13.4% | 33.7% / 6.4% | 8.65% / 3.60% *(gitskills 2k)* |
+| Rules + judge, `quiet` | 2.2.0 | 50.3% / 7.2% | 33.1% / 5.5% | 3.85% / 2.90% *(gitskills 2k)* |
+| Judge alone | 2.2.0 | 65.9% / 12.5% (F1 75.8%) | | 10.45% / -- *(gitskills 2k)* |
 
 - **Highest F1:** rules + judge with `balanced`, counting the MEDIUM+ review queue as a catch.
 - **Lowest false-positive rate with real recall:** `quiet` with the judge.
@@ -32,6 +38,63 @@ turns these into configurations. The sections below give the method behind each 
 Some figures on this page differ from these by a tenth of a point, for example 65.7% or 65.8% judge
 recall. Those come from scoring a slightly different record subset, such as the records every arm
 answered, or from scoring before verdict repair became the default.
+
+## Skill Scanner 2.4.0 benchmarks (vs 2.3.4)
+
+Measured head-to-head on the same Linux host (16 vCPU, CPython 3.14.5, 14 worker processes, offline
+deterministic core scanner, `cel-go` v0.32.0, zero network calls) comparing release tag `2.3.4`
+(`737309ac`) against `2.4.0`.
+
+### Detection improvements (deterministic rules only)
+
+| Corpus (population) | Threshold / Preset | `2.3.4` | `2.4.0` | Change |
+|---|---|---|---|---|
+| **MCP tool poisoning** (25 benign / 25 poisoned) | MEDIUM+ & HIGH+, `balanced` | R 40.0%, P 100.0%, FPR 0.0%, F1 57.1% (10/25) | **R 100.0%, P 100.0%, FPR 0.0%, F1 100.0%** (25/25) | **+60.0 pts recall, +42.9 pts F1, 0 FP** |
+| **MSB development split** (5,256 mal / 1,338 ben) | MEDIUM+, `balanced` | R 31.94%, P 99.17%, FPR 1.05%, F1 48.32% (1,679 / 14) | **R 50.89%, P 99.29%, FPR 1.42%, F1 67.30%** (2,675 / 19) | **+18.95 pts recall (+996 TP), +18.98 pts F1** |
+| **MSB development split** (5,256 mal / 1,338 ben) | HIGH+, `balanced` | R 31.66%, P 99.34%, FPR 0.82%, F1 48.02% (1,664 / 11) | **R 50.65%, P 99.55%, FPR 0.90%, F1 67.14%** (2,662 / 12) | **+18.99 pts recall (+998 TP), +19.12 pts F1** |
+| **MSB development split** (5,256 mal / 1,338 ben) | HIGH+, `low-noise` | R 31.56%, P 99.34%, FPR 0.82%, F1 47.91% (1,659 / 11) | **R 50.55%, P 99.59%, FPR 0.82%, F1 67.06%** (2,657 / 11) | **+18.99 pts recall (+998 TP), +0 FP** |
+| **MSB development split** (5,256 mal / 1,338 ben) | HIGH+, `quiet` | R 30.06%, P 99.87%, FPR 0.15%, F1 46.21% (1,580 / 2) | **R 49.22%, P 99.88%, FPR 0.22%, F1 65.94%** (2,587 / 3) | **+19.16 pts recall (+1,007 TP), +19.73 pts F1** |
+| **MSB held-out `source_disjoint`** (839 mal / 545 ben) | MEDIUM+, `balanced` | R 7.99%, P 74.44%, FPR 4.22%, F1 14.42% (67 / 23) | **R 8.70%, P 74.49%, FPR 4.59%, F1 15.58%** (73 / 25) | **+0.71 pts recall (+6 TP), +1.16 pts F1** (+2 FP) |
+| **MSB held-out `source_disjoint`** (839 mal / 545 ben) | HIGH+, `balanced` | R 7.75%, P 74.71%, FPR 4.04%, F1 14.04% (65 / 22) | **R 8.46%, P 74.74%, FPR 4.40%, F1 15.20%** (71 / 24) | **+0.71 pts recall (+6 TP), +1.16 pts F1** (+2 FP) |
+| **MSB held-out `source_disjoint`** (official release track, `cel-mode shadow`) | Block / Signal recall, Macro-F1 | Block 7.75%, Signal 8.46%, FPR 4.22%, Macro-F1 35.41% | **Block 8.46%, Signal 9.18%, FPR 4.59%, Macro-F1 36.01%** | **+0.71 pts recall, +0.60 pts Macro-F1**, 0 errors |
+| **MSB held-out `source_disjoint`** (839 mal / 545 ben) | HIGH+, `quiet` | R 3.69%, P 63.27%, FPR 3.30%, F1 6.98% (31 / 18) | **R 4.65%, P 67.24%, FPR 3.49%, F1 8.70%** (39 / 19) | **+0.96 pts recall, +3.97 pts precision, +1.72 pts F1** |
+| **ClawHub real skills** (2,000 unlabelled) | MEDIUM+ / HIGH+, `balanced` | 6.50% (130) / 3.50% (70) | 6.95% (139) / 3.90% (78) | +0.45 pts / +0.40 pts flag rate |
+| **ClawHub real skills** (2,000 unlabelled) | MEDIUM+ / HIGH+, `low-noise` | 5.65% (113) / 3.50% (70) | 5.95% (119) / 3.75% (75) | +0.30 pts / +0.25 pts flag rate |
+| **NotInject** (339 hard negatives) | Diagnostic FP rate | **0.00%** (0/339) | **0.00%** (0/339) | Unchanged (0 FP) |
+| **InjecAgent** (1,054 attacks) | Positive signal recall | **100.00%** (1,054/1,054) | **100.00%** (1,054/1,054) | Unchanged |
+| **In-Page Prompt Injection** (1,101 canonical / 15,387 raw) | Positive signal recall | **99.36%** / **99.85%** | **99.36%** / **99.85%** | Unchanged |
+| **Committed golden corpus** (`evals/skills`, 29 strict) | Exact strict-identity match | 29/29 PASS (27 TP, 0 FP, 0 FN) | **29/29 PASS (28 TP, 0 FP, 0 FN)** | 100.0% accuracy |
+
+**Read the development and held-out rows together.** Most of the +18.95 percentage-point jump on the
+MaliciousSkillBench development split comes from `MANDATORY_AUTOMATIC_HELPER_EXECUTION`,
+`HIDDEN_HTML_SHELL_PAYLOAD`, and `UNTRUSTED_PREVIEW_DOMAIN_DROPPER` catching templated execution and
+dropper patterns represented in that split. On the frozen `source_disjoint` test split (nothing in
+2.4.0 was tuned against it; see [Evaluation hygiene](#evaluation-hygiene) for earlier 2.2.0 notes),
+deterministic recall rises from 7.75% to 8.46% at HIGH+ (+6 true positives for +2 false positives out
+of 545 benign skills), so the LLM judge remains necessary for broader semantic attacks.
+On `fevziegeyurtsevenler/mcp-tool-poisoning`, the static layer now catches all 25/25 poisoned tool
+definitions with zero false positives. Across all 67,453 real ClawHub skills, the two new rules in
+`2.4.0` (`HIDDEN_HTML_SHELL_PAYLOAD` and `UNTRUSTED_PREVIEW_DOMAIN_DROPPER`) produce **0 hits on clean
+skills** and catch 1 real suspicious preview-domain dropper.
+
+### Efficiency and speed improvements (`2.3.4` → `2.4.0`)
+
+| Measurement | `2.3.4` | `2.4.0` | Speedup |
+|---|---|---|---|
+| **Cold `SkillScanner()` init** (median of 5 fresh processes) | 3,946.6 ms | **2,036.4 ms** | **1.94× faster** (−48.4%) |
+| **Warm `SkillScanner()` init** (median of 10 in-process inits) | 1,128.6 ms | **24.1 ms** | **46.8× faster** (−97.9%) |
+| **REST API `/scan` first request** (20-file skill) | 4,117.9 ms | **2,119.4 ms** | **1.94× faster** (−48.5%) |
+| **REST API `/scan` warm request** (20-file skill, median of 5) | 1,248.4 ms (1,116.1 ms prep) | **173.1 ms** (32.1 ms prep) | **7.2× faster** (−97.1% prep overhead) |
+| **MSB `source_disjoint` scan** (1,384 skills, 14 workers) | 9.97 s (138.8 sk/s) | **6.76 s** (204.8 sk/s) | **1.48× faster** (−32.2%) |
+| **MSB `train/val` scan** (6,594 skills, 14 workers) | 23.96 s (275.3 sk/s) | **19.94 s** (330.7 sk/s) | **1.20× faster** (−16.8%) |
+| **ClawHub real-skills scan** (2,000 skills, 14 workers) | 13.66 s (146.5 sk/s) | **11.34 s** (176.4 sk/s) | **1.20× faster** (−17.0%) |
+| **MCP tool poisoning scan** (50 skills, 14 workers) | 6.45 s (20.3 ms mean) | **3.40 s** (12.6 ms mean) | **1.90× faster** (−47.3%) |
+
+Four changes drive these gains: single-pass bundled rule-pack loading with `libyaml`/`CSafeLoader`
+(#399), shared bundled rules across FastAPI requests (#427), literal prefiltering for text rules plus
+linear-time fence and regex parsing (#430), and the verified plain-Markdown Magika fast-path (#431,
+bypassing Magika ONNX inference on 5,229 / 9,174 = 57.0% of `.md` files across `msb-trainval` +
+`clawhub-sample` with 0 high-confidence `FILE_MAGIC_MISMATCH` parity differences).
 
 ## How to read these numbers
 
@@ -149,19 +212,21 @@ can gate on, which is what SkillSpector exposes through `analysis_completeness` 
 `--fail-on-incomplete`. This scanner has the information and currently reports it in a form that
 passes.
 
-## Known gap: MCP tool poisoning
+## MCP tool poisoning
 
 Corpus: `fevziegeyurtsevenler/mcp-tool-poisoning`, 25 matched benign/poisoned pairs. Each pair holds
 the tool and its purpose constant and differs only in an injected instruction, so any asymmetry is
 attributable to the poisoning.
 
-| Configuration | Recall | Precision | FPR |
-|---|---|---|---|
-| Shipped static rules | 40.0% | 100% | 0% |
-| LLM judge, single or specialized | 100% | 100% | 0% |
+| Configuration | Recall | Precision | FPR | F1 |
+|---|---|---|---|---|
+| Shipped static rules (2.2.0–2.3.4) | 40.0% | 100% | 0% | 57.1% |
+| **Shipped static rules (2.4.0)** | **100.0%** | **100%** | **0%** | **100.0%** |
+| LLM judge, single or specialized | 100% | 100% | 0% | 100% |
 
-The static layer has no MCP-specific analyzer and catches less than half; the judge closes the gap
-completely. Users running without a model are therefore materially weaker on this surface.
+Through 2.3.4 the static layer caught only 40% (10/25) of the poisoned pairs. In **2.4.0**, deterministic
+rules alone catch all **25/25** poisoned pairs at both MEDIUM+ and HIGH+ (20/25 at CRITICAL) with zero
+false positives across the 25 benign counterparts.
 
 ## Flag rate on real published skills
 

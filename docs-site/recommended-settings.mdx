@@ -10,8 +10,9 @@ Pick a setup by what you need, copy its config, and know what to expect from it.
 this page is measured and names the skills it was measured on.
 
 **Every recommended setup runs the LLM judge** (`--use-llm`). The judge is what reads a skill for
-intent, and most malicious skills contain nothing a pattern can prove. Rules alone catch about 8% of
-held-out malicious skills; with the judge, two thirds of them reach review.
+intent, and most malicious skills contain nothing a pattern can prove. Rules alone catch under 9% of
+held-out malicious skills (8.5% at HIGH+ / 8.7% at MEDIUM+ in 2.4.0); with the judge, two thirds of
+them reach review.
 
 <Callout type="info" title="Requires Skill Scanner 2.2.0 or newer">
   The `low-noise` and `quiet` presets, the LLM caps and `--llm-decompose` first shipped in 2.2.0.
@@ -138,7 +139,7 @@ As a pre-commit hook:
 # .pre-commit-config.yaml
 repos:
   - repo: https://github.com/cisco-ai-defense/skill-scanner
-    rev: 2.3.2  # the latest release tag (no "v" prefix)
+    rev: 2.4.0  # the latest release tag (no "v" prefix)
     hooks:
       - id: skill-scanner
 ```
@@ -173,9 +174,9 @@ on:
     paths: [".claude/skills/**"]
 jobs:
   scan:
-    uses: cisco-ai-defense/skill-scanner/.github/workflows/scan-skills.yml@2.3.2
+    uses: cisco-ai-defense/skill-scanner/.github/workflows/scan-skills.yml@2.4.0
     with:
-      scanner_version: "2.3.2"
+      scanner_version: "2.4.0"
       skill_path: .claude/skills
       policy: low-noise
       fail_on_severity: high
@@ -217,7 +218,7 @@ jobs:
         with:
           role-to-assume: ${{ secrets.BEDROCK_ROLE_ARN }}
           aws-region: us-east-1
-      - run: pip install "cisco-ai-skill-scanner[bedrock]==2.3.2"
+      - run: pip install "cisco-ai-skill-scanner[bedrock]==2.4.0"
       - name: Scan
         env:
           SKILL_SCANNER_LLM_MODEL: bedrock-mantle/google.gemma-4-26b-a4b
@@ -327,8 +328,10 @@ read as unreviewed. Rules alone are not a recommended configuration. Then:
 
 ### What Was Measured
 
-- **Why the judge.** The deterministic rules alone catch 8.0% of held-out malicious skills at MEDIUM+
-  (4.2% FPR, F1 14.4%) and 7.7% at HIGH+ (4.0% FPR, F1 14.0%). They are a floor for unambiguous
+- **Why the judge.** In 2.4.0, the deterministic rules alone catch 8.7% of held-out malicious skills at
+  MEDIUM+ (4.6% FPR, F1 15.6%) and 8.5% at HIGH+ (4.4% FPR, F1 15.2%) — up from 8.0% / 7.7% in 2.3.4
+  (while reaching 100% static recall on MCP tool poisoning and 50.9% on the MaliciousSkillBench
+  development split). On the frozen `source_disjoint` split they remain a floor for unambiguous
   patterns, not a judge of intent. That is why no setup on this page runs without the judge.
 - **Judge model:** Gemma 4 26B-A4B through Bedrock (`bedrock-mantle/google.gemma-4-26b-a4b`),
   with the threat-analysis prompt that ships in 2.2.0. Verdict repair was on (the default) and the
@@ -382,10 +385,10 @@ Repeat a run before you trust a small difference. Five identical judged runs cha
 
 ### Don't
 
-- **Don't rely on rules alone.** They catch about 8% of held-out malicious skills. Turn on the judge,
+- **Don't rely on rules alone.** They catch under 9% of held-out malicious skills. Turn on the judge,
   on a local model if content must stay on your machines.
-- **Don't run `quiet` without the judge.** Its extra rule demotions halve what the rules catch on
-  their own (8.0% to 4.2% at MEDIUM+). It is measured, and recommended, only with the judge.
+- **Don't run `quiet` without the judge.** Its extra rule demotions nearly halve what the rules catch
+  on their own (8.7% to 4.9% at MEDIUM+ in 2.4.0). It is measured, and recommended, only with the judge.
 - **Don't turn on `--enable-meta`.** The meta-analyzer cost 16.4 points of recall for 0.3 points of
   FPR, so it is off by default.
 - **Don't gate on `permissive` or `strict`.** Neither is measured as a gate. `strict` is for hunting,

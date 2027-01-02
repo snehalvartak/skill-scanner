@@ -53,7 +53,7 @@ grants. For which preset and threshold to use, see
 
 | Input | Type | Default | Description |
 |-------|------|---------|-------------|
-| `scanner_version` | string | `""` (latest) | skill-scanner release to install, for example `2.2.0`. Pin it to the same release as the workflow ref so presets and flags match the docs |
+| `scanner_version` | string | `""` (latest) | skill-scanner release to install, for example `2.4.0`. Pin it to the same release as the workflow ref so presets and flags match the docs |
 | `skill_path` | string | *(required)* | Path to skills directory or single skill |
 | `scan_mode` | string | `scan-all` | `scan` (single skill) or `scan-all` (directory) |
 | `format` | string | `sarif` | Output format: summary, json, markdown, table, sarif, html |
@@ -190,7 +190,7 @@ jobs:
           skill-scanner diff old.json new.json --fail-on-severity high
 ```
 
-- `diff` needs a release after 2.3.4.
+- `diff` requires 2.4.0 or newer.
 - Use the same scanner version and the same options for both scans.
 - If you use a policy file, read it from the base commit for both scans. Otherwise a pull request can
   loosen the policy that checks it.

@@ -40,7 +40,7 @@ export SKILL_SCANNER_LLM_MODEL="anthropic/claude-sonnet-5-5"   # the default
 <Callout type="tip">
   Bedrock, Vertex AI, gateways and local models (so nothing leaves your machine) are covered in
   [LLM Providers](/docs/skill-scanner/llm-providers). Without the judge the scanner still runs, but
-  the rules alone catch only about 8% of malicious skills. Use that for a first test, not for real use.
+  the rules alone catch under 9% of held-out malicious skills. Use that for a first test, not for real use.
 </Callout>
 
 ---
@@ -190,9 +190,9 @@ on:
     paths: [".cursor/skills/**"]
 jobs:
   scan:
-    uses: cisco-ai-defense/skill-scanner/.github/workflows/scan-skills.yml@2.3.2
+    uses: cisco-ai-defense/skill-scanner/.github/workflows/scan-skills.yml@2.4.0
     with:
-      scanner_version: "2.3.2"
+      scanner_version: "2.4.0"
       skill_path: .cursor/skills
       policy: low-noise
       fail_on_severity: high
