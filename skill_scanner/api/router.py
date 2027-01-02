@@ -33,9 +33,13 @@ from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import TypeVar
 
 try:
+    from anyio import CancelScope, CapacityLimiter, create_task_group, to_thread
+    from anyio.lowlevel import RunVar
     from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, UploadFile
+    from fastapi.concurrency import run_in_threadpool
     from pydantic import BaseModel, Field, model_validator
 
     MULTIPART_AVAILABLE = True
@@ -128,6 +132,8 @@ router = APIRouter()
 MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024  # 50 MB max upload
 MAX_ZIP_ENTRIES = 500  # max files extracted from uploaded ZIP
 MAX_ZIP_UNCOMPRESSED_BYTES = 200 * 1024 * 1024  # 200 MB uncompressed limit
+MAX_CONCURRENT_BATCHES = 4
+_batch_limiter: RunVar[CapacityLimiter] = RunVar("skill_scanner_batch_limiter")
 MAX_CACHE_ENTRIES = 1_000  # evict oldest when exceeded
 CACHE_TTL_SECONDS = 3600  # 1 hour
 
@@ -581,6 +587,32 @@ async def health_check():
     return HealthResponse(status="healthy", version=PACKAGE_VERSION, analyzers_available=analyzers)
 
 
+_T = TypeVar("_T")
+
+
+async def _run_file_worker(func: Callable[..., _T], *args, **kwargs) -> _T:
+    """Join file operations before the request can remove an upload directory.
+
+    A native asyncio timeout can cancel a direct thread-pool await even though
+    the worker keeps running. A task group waits for the child's non-abandoning
+    AnyIO worker on exit, including when the parent is cancelled.
+    """
+    results: list[_T] = []
+
+    async def run() -> None:
+        results.append(await run_in_threadpool(func, *args, **kwargs))
+
+    try:
+        async with create_task_group() as group:
+            group.start_soon(run)
+    except ExceptionGroup as errors:
+        # Preserve HTTPException and scanner error handling across the task boundary.
+        if len(errors.exceptions) == 1:
+            raise errors.exceptions[0] from None
+        raise
+    return results[0]
+
+
 @router.post("/scan", response_model=ScanResponse)
 async def scan_skill(
     request: ScanRequest,
@@ -588,9 +620,6 @@ async def scan_skill(
     aidefense_api_key: str | None = Header(None, alias="X-AIDefense-Key"),
 ):
     """Scan a single skill package."""
-    import asyncio
-    import concurrent.futures
-
     skill_dir = _validate_path(
         request.skill_directory,
         label="skill_directory",
@@ -612,7 +641,7 @@ async def scan_skill(
         custom_rules_path = str(validated_rules)
 
     try:
-        policy = _resolve_request_policy(request.policy, request.cel_mode)
+        policy = await run_in_threadpool(_resolve_request_policy, request.policy, request.cel_mode)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -631,8 +660,6 @@ async def scan_skill(
             raise HTTPException(status_code=400, detail=str(e)) from e
 
     def run_scan():
-        # Context variables do not automatically cross executor boundaries,
-        # so bind the request id inside the worker thread itself.
         with scan_log_context(scan_id=scan_id):
             analyzers = _build_analyzers(
                 policy,
@@ -656,9 +683,8 @@ async def scan_skill(
                 return scanner.scan_skill(skill_dir)
 
     try:
-        loop = asyncio.get_running_loop()
-        with concurrent.futures.ThreadPoolExecutor() as executor:
-            result = await loop.run_in_executor(executor, run_scan)
+        # Share Starlette's capacity-limited workers with other synchronous API work.
+        result = await _run_file_worker(run_scan)
 
         # Meta-analysis
         if meta_analyzer is not None and apply_meta_analysis_to_results is not None and len(result.findings) > 0:
@@ -671,7 +697,7 @@ async def scan_skill(
                     from ..core.loader import SkillLoader
 
                     loader = SkillLoader()
-                    skill = loader.load_skill(skill_dir)
+                    skill = await _run_file_worker(loader.load_skill, skill_dir)
 
                     meta_result = await meta_analyzer.analyze_with_findings(
                         skill=skill,
@@ -716,6 +742,94 @@ async def scan_skill(
     except Exception:
         logger.exception("Scan failed")
         raise HTTPException(status_code=500, detail="Internal scan error")
+
+
+def _extract_upload(file: UploadFile, temp_dir: Path) -> Path:
+    """Copy, validate and extract an upload entirely in a worker thread."""
+    # Stream upload with size limit to avoid memory exhaustion
+    # The multipart filename is display metadata, not a filesystem path.
+    # A fixed server-owned name prevents absolute/relative path injection.
+    zip_path = temp_dir / "upload.zip"
+    total_read = 0
+    chunk_size = 1024 * 1024  # 1 MB chunks
+    with open(zip_path, "wb") as f:
+        while True:
+            chunk = file.file.read(chunk_size)
+            if not chunk:
+                break
+            total_read += len(chunk)
+            if total_read > MAX_UPLOAD_SIZE_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Upload exceeds maximum size of {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB",
+                )
+            f.write(chunk)
+
+    import stat
+    import zipfile
+
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zip_ref:
+            # Enforce entry count and uncompressed size limits
+            entries = [info for info in zip_ref.infolist() if not info.is_dir()]
+            if len(entries) > MAX_ZIP_ENTRIES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"ZIP contains {len(entries)} files, exceeding limit of {MAX_ZIP_ENTRIES}",
+                )
+            total_uncompressed = sum(info.file_size for info in entries)
+            if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        f"ZIP uncompressed size ({total_uncompressed // (1024 * 1024)} MB) "
+                        f"exceeds limit of {MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB"
+                    ),
+                )
+            # Check for path traversal and symlinks using resolved extraction targets.
+            extract_root = (temp_dir / "extracted").resolve()
+            for info in zip_ref.infolist():
+                # Reject symlink entries — they can escape the extraction directory
+                unix_mode = (info.external_attr >> 16) & 0xFFFF
+                if unix_mode != 0 and stat.S_ISLNK(unix_mode):
+                    raise HTTPException(status_code=400, detail="ZIP contains symbolic link entries")
+                dest_path = (extract_root / info.filename).resolve()
+                if not dest_path.is_relative_to(extract_root):
+                    raise HTTPException(status_code=400, detail="ZIP contains path traversal entries")
+
+            # Extract member-by-member, verifying no symlink appears on disk
+            extract_root.mkdir(parents=True, exist_ok=True)
+            for info in zip_ref.infolist():
+                zip_ref.extract(info, extract_root)
+                dest_path = (extract_root / info.filename).resolve()
+                if dest_path.is_symlink():
+                    dest_path.unlink()
+                    raise HTTPException(
+                        status_code=400,
+                        detail="ZIP extraction produced a symbolic link — rejected",
+                    )
+    except zipfile.BadZipFile as e:
+        raise HTTPException(status_code=400, detail="Invalid ZIP archive") from e
+
+    extracted_dir = temp_dir / "extracted"
+    skill_dirs = list(extracted_dir.rglob("SKILL.md"))
+
+    if not skill_dirs:
+        raise HTTPException(status_code=400, detail="No SKILL.md found in uploaded archive")
+
+    # A SKILL.md nested inside another skill's directory is part of that
+    # skill; independent roots are separate skills this endpoint cannot
+    # report on together, so refuse rather than scan one and call it safe.
+    all_roots = sorted({p.parent for p in skill_dirs})
+    skill_roots = [d for d in all_roots if not any(o != d and d.is_relative_to(o) for o in all_roots)]
+    if len(skill_roots) > 1:
+        names = ", ".join(sorted(d.relative_to(extracted_dir).as_posix() for d in skill_roots))
+        raise HTTPException(
+            status_code=400,
+            detail=(f"Archive contains {len(skill_roots)} separate skills ({names}); upload one skill per archive"),
+        )
+
+    return skill_roots[0]
 
 
 @router.post("/scan-upload")
@@ -778,90 +892,7 @@ async def scan_uploaded_skill(
     )
 
     try:
-        # Stream upload with size limit to avoid memory exhaustion
-        # The multipart filename is display metadata, not a filesystem path.
-        # A fixed server-owned name prevents absolute/relative path injection.
-        zip_path = temp_dir / "upload.zip"
-        total_read = 0
-        chunk_size = 1024 * 1024  # 1 MB chunks
-        with open(zip_path, "wb") as f:
-            while True:
-                chunk = await file.read(chunk_size)
-                if not chunk:
-                    break
-                total_read += len(chunk)
-                if total_read > MAX_UPLOAD_SIZE_BYTES:
-                    raise HTTPException(
-                        status_code=413,
-                        detail=f"Upload exceeds maximum size of {MAX_UPLOAD_SIZE_BYTES // (1024 * 1024)} MB",
-                    )
-                f.write(chunk)
-
-        import stat
-        import zipfile
-
-        try:
-            with zipfile.ZipFile(zip_path, "r") as zip_ref:
-                # Enforce entry count and uncompressed size limits
-                entries = [info for info in zip_ref.infolist() if not info.is_dir()]
-                if len(entries) > MAX_ZIP_ENTRIES:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=f"ZIP contains {len(entries)} files, exceeding limit of {MAX_ZIP_ENTRIES}",
-                    )
-                total_uncompressed = sum(info.file_size for info in entries)
-                if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"ZIP uncompressed size ({total_uncompressed // (1024 * 1024)} MB) "
-                            f"exceeds limit of {MAX_ZIP_UNCOMPRESSED_BYTES // (1024 * 1024)} MB"
-                        ),
-                    )
-                # Check for path traversal and symlinks using resolved extraction targets.
-                extract_root = (temp_dir / "extracted").resolve()
-                for info in zip_ref.infolist():
-                    # Reject symlink entries — they can escape the extraction directory
-                    unix_mode = (info.external_attr >> 16) & 0xFFFF
-                    if unix_mode != 0 and stat.S_ISLNK(unix_mode):
-                        raise HTTPException(status_code=400, detail="ZIP contains symbolic link entries")
-                    dest_path = (extract_root / info.filename).resolve()
-                    if not dest_path.is_relative_to(extract_root):
-                        raise HTTPException(status_code=400, detail="ZIP contains path traversal entries")
-
-                # Extract member-by-member, verifying no symlink appears on disk
-                extract_root.mkdir(parents=True, exist_ok=True)
-                for info in zip_ref.infolist():
-                    zip_ref.extract(info, extract_root)
-                    dest_path = (extract_root / info.filename).resolve()
-                    if dest_path.is_symlink():
-                        dest_path.unlink()
-                        raise HTTPException(
-                            status_code=400,
-                            detail="ZIP extraction produced a symbolic link — rejected",
-                        )
-        except zipfile.BadZipFile as e:
-            raise HTTPException(status_code=400, detail="Invalid ZIP archive") from e
-
-        extracted_dir = temp_dir / "extracted"
-        skill_dirs = list(extracted_dir.rglob("SKILL.md"))
-
-        if not skill_dirs:
-            raise HTTPException(status_code=400, detail="No SKILL.md found in uploaded archive")
-
-        # A SKILL.md nested inside another skill's directory is part of that
-        # skill; independent roots are separate skills this endpoint cannot
-        # report on together, so refuse rather than scan one and call it safe.
-        all_roots = sorted({p.parent for p in skill_dirs})
-        skill_roots = [d for d in all_roots if not any(o != d and d.is_relative_to(o) for o in all_roots)]
-        if len(skill_roots) > 1:
-            names = ", ".join(sorted(d.relative_to(extracted_dir).as_posix() for d in skill_roots))
-            raise HTTPException(
-                status_code=400,
-                detail=(f"Archive contains {len(skill_roots)} separate skills ({names}); upload one skill per archive"),
-            )
-
-        skill_dir = skill_roots[0]
+        skill_dir = await _run_file_worker(_extract_upload, file, temp_dir)
 
         request = ScanRequest(
             skill_directory=str(skill_dir),
@@ -886,7 +917,9 @@ async def scan_uploaded_skill(
         return await scan_skill(request, vt_api_key=vt_api_key, aidefense_api_key=aidefense_api_key)
 
     finally:
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        # Cleanup must still run if the surrounding request scope was cancelled.
+        with CancelScope(shield=True):
+            await _run_file_worker(shutil.rmtree, temp_dir, ignore_errors=True)
 
 
 @router.post("/scan-batch")
@@ -907,7 +940,7 @@ async def scan_batch(
     scan_id = str(uuid.uuid4())
     scan_results_cache.set(scan_id, {"status": "processing", "started_at": datetime.now().isoformat(), "result": None})
 
-    background_tasks.add_task(run_batch_scan, scan_id, request, vt_api_key, aidefense_api_key)
+    background_tasks.add_task(_run_limited_batch, scan_id, request, vt_api_key, aidefense_api_key)
 
     return {
         "scan_id": scan_id,
@@ -935,6 +968,17 @@ async def get_batch_scan_result(scan_id: str):
         }
     else:
         return {"scan_id": scan_id, "status": "error", "error": cached.get("error", "Unknown error")}
+
+
+async def _run_limited_batch(
+    scan_id: str, request: BatchScanRequest, vt_api_key: str | None, aidefense_api_key: str | None
+) -> None:
+    """Use a separate per-event-loop limit so batches cannot exhaust interactive worker tokens."""
+    limiter = _batch_limiter.get(None)
+    if limiter is None:
+        limiter = CapacityLimiter(MAX_CONCURRENT_BATCHES)
+        _batch_limiter.set(limiter)
+    await to_thread.run_sync(run_batch_scan, scan_id, request, vt_api_key, aidefense_api_key, limiter=limiter)
 
 
 def run_batch_scan(

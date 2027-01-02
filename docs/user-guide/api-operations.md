@@ -144,6 +144,14 @@ server {
 
 ## Monitoring
 
+### Worker capacity
+
+Interactive scans and ZIP processing use Starlette's shared worker capacity.
+Batch scans use a separate limit of four active jobs per event loop. Further
+jobs wait for a slot. The limit does not bound the queue or isolate CPU and memory.
+When a request is cancelled, a running file operation finishes before the upload
+directory is removed. Cleanup can therefore take longer than a request timeout.
+
 ### Health Checks
 
 ```bash
