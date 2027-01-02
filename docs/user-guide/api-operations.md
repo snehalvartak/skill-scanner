@@ -144,6 +144,17 @@ server {
 
 ## Monitoring
 
+### Request timing
+
+Successful responses include a `Server-Timing` header such as `app;dur=254.31`.
+It measures milliseconds from route handling through response construction. This
+includes time waiting for the request body (including upload receipt), parsing,
+worker wait, setup, scanning, optional meta-analysis and serialization. It excludes
+any buffering before the route starts, response delivery and background job execution.
+For `/scan-batch`, measure completion separately using the job timestamps. The JSON
+field `scan_duration_seconds` continues to measure the core scan alone. Enable debug
+logging for `skill_scanner.api` to see worker wait and setup times on individual scans.
+
 ### Health Checks
 
 ```bash

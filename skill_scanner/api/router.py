@@ -35,7 +35,8 @@ from datetime import datetime
 from pathlib import Path
 
 try:
-    from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, UploadFile
+    from fastapi import APIRouter, BackgroundTasks, File, Form, Header, HTTPException, Request, Response, UploadFile
+    from fastapi.routing import APIRoute
     from pydantic import BaseModel, Field, model_validator
 
     MULTIPART_AVAILABLE = True
@@ -119,7 +120,24 @@ except (ImportError, ModuleNotFoundError):
     apply_meta_analysis_to_results = None
     merge_meta_analyzer_usage = None
 
-router = APIRouter()
+
+class _TimedRoute(APIRoute):
+    """Time request parsing through response serialization, including worker wait."""
+
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+
+        async def timed(request: Request) -> Response:
+            started = time.perf_counter()
+            response = await handler(request)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            response.headers.append("Server-Timing", f"app;dur={elapsed_ms:.2f}")
+            return response
+
+        return timed
+
+
+router = APIRouter(route_class=_TimedRoute)
 
 # ---------------------------------------------------------------------------
 # Upload & cache safety limits
@@ -631,6 +649,7 @@ async def scan_skill(
             raise HTTPException(status_code=400, detail=str(e)) from e
 
     def run_scan():
+        worker_started = time.perf_counter()
         # Context variables do not automatically cross executor boundaries,
         # so bind the request id inside the worker thread itself.
         with scan_log_context(scan_id=scan_id):
@@ -653,11 +672,17 @@ async def scan_skill(
                 llm_reasoning_effort=request.llm_reasoning_effort,
             )
             with _create_api_scanner(analyzers, policy) as scanner:
+                logger.debug(
+                    "Scan worker wait_ms=%.2f setup_ms=%.2f",
+                    (worker_started - queued_at) * 1000,
+                    (time.perf_counter() - worker_started) * 1000,
+                )
                 return scanner.scan_skill(skill_dir)
 
     try:
         loop = asyncio.get_running_loop()
         with concurrent.futures.ThreadPoolExecutor() as executor:
+            queued_at = time.perf_counter()
             result = await loop.run_in_executor(executor, run_scan)
 
         # Meta-analysis
